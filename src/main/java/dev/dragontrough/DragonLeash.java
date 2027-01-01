@@ -1,9 +1,6 @@
 package dev.dragontrough;
 
-import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.server.level.ServerLevel;
-import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.decoration.LeashFenceKnotEntity;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
@@ -20,18 +17,23 @@ import net.neoforged.bus.api.EventPriority;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 import net.neoforged.neoforge.entity.PartEntity;
+import net.neoforged.neoforge.event.PlayLevelSoundEvent;
+import net.neoforged.neoforge.event.entity.EntityInvulnerabilityCheckEvent;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.tick.EntityTickEvent;
 
 /**
  * A lead for wild or your own dragons that doesn't stay broken. The dragon is pulled along,
- * and if the lead comes off without the player asking, it is put straight back.
+ * and the lead only snaps if a block holds the dragon back (see beforeTick).
  */
 final class DragonLeash {
     private static final String LEASHED = "dragontrough_leash";
-    private static final String HOLDER = "dragontrough_holder";
-    private static final String POST = "dragontrough_post";
     private static final double KEEP_WITHIN = 6.0;
+    private static final String STUCK = "dragontrough_stuck";
+    private static final double SNAP_BEYOND = 10.0;
+    private static final int SNAP_AFTER_TICKS = 20;
 
     static void register() {
         NeoForge.EVENT_BUS.addListener(EventPriority.HIGH, DragonLeash::onUse);
@@ -39,6 +41,8 @@ final class DragonLeash {
         NeoForge.EVENT_BUS.addListener(DragonLeash::afterTick);
         NeoForge.EVENT_BUS.addListener(DragonLeash::onKnotUse);
         NeoForge.EVENT_BUS.addListener(DragonLeash::onKnotHit);
+        NeoForge.EVENT_BUS.addListener(DragonLeash::onSound);
+        NeoForge.EVENT_BUS.addListener(DragonLeash::onDamageCheck);
     }
 
     private static void onUse(PlayerInteractEvent.EntityInteract event) {
@@ -55,8 +59,8 @@ final class DragonLeash {
 
         // Take it off again. The client doesn't know about our mark, so the server decides.
         if (!event.getLevel().isClientSide && ours && dragon.getLeashHolder() == player) {
+            forget(dragon);
             dragon.dropLeash(true, false);
-            dragon.getPersistentData().remove(LEASHED);
             if (!player.getAbilities().instabuild) {
                 ItemStack back = new ItemStack(DragonTrough.LEASH.get());
                 if (!player.getInventory().add(back)) {
@@ -76,8 +80,6 @@ final class DragonLeash {
             }
             dragon.setLeashedTo(player, true);
             dragon.getPersistentData().putBoolean(LEASHED, true);
-            dragon.getPersistentData().putUUID(HOLDER, player.getUUID());
-            dragon.getPersistentData().remove(POST);
             dragon.setOrderedToSit(false);
             dragon.playSound(SoundEvents.LEASH_KNOT_PLACE, 1.0F, 1.0F);
             if (!player.getAbilities().instabuild) {
@@ -103,6 +105,7 @@ final class DragonLeash {
         }
         double distance = dragon.distanceTo(holder);
         if (distance <= KEEP_WITHIN) {
+            dragon.getPersistentData().remove(STUCK);
             return;
         }
         if (dragon.isVehicle()) {
@@ -111,64 +114,51 @@ final class DragonLeash {
         // Drag it toward the holder, harder the further the lead is stretched. Never teleport.
         double speed = Math.min((distance - KEEP_WITHIN) * 0.15, 1.5);
         Vec3 pull = holder.position().subtract(dragon.position()).normalize().scale(speed);
-        // Climb over whatever is in the way.
-        if (dragon.horizontalCollision) {
+        int stuck = dragon.getPersistentData().getInt(STUCK);
+        // Try a short hop over whatever is in the way.
+        if (dragon.horizontalCollision && stuck < 4) {
             pull = pull.add(0, 0.5, 0);
         }
         dragon.move(MoverType.SELF, pull);
         dragon.getNavigation().stop();
         dragon.fallDistance = 0;
+
+        // Snaps only when a block has held it for a second with the lead stretched too far.
+        double now = dragon.distanceTo(holder);
+        boolean blocked = (dragon.horizontalCollision || dragon.verticalCollision)
+                && distance - now < speed * 0.25;
+        stuck = blocked ? stuck + 1 : 0;
+        dragon.getPersistentData().putInt(STUCK, stuck);
+        if (stuck >= SNAP_AFTER_TICKS && now > SNAP_BEYOND) {
+            forget(dragon);
+            dragon.dropLeash(true, false);
+            dragon.spawnAtLocation(DragonTrough.LEASH.get());
+        }
     }
 
-    /** Remembers who or what holds the lead, and puts it back if it came off by itself. */
+    /** If the holder is gone and the lead dropped, drop a dragon leash instead of a plain lead. */
     private static void afterTick(EntityTickEvent.Post event) {
-        if (!(event.getEntity() instanceof TamableAnimal dragon)
-                || !(dragon.level() instanceof ServerLevel level)
-                || !dragon.getPersistentData().getBoolean(LEASHED)) {
+        if (!(event.getEntity() instanceof TamableAnimal dragon) || dragon.level().isClientSide
+                || !dragon.getPersistentData().getBoolean(LEASHED) || dragon.getLeashData() != null) {
             return;
         }
-        var data = dragon.getPersistentData();
-        if (dragon.getLeashData() != null) {
-            Entity holder = dragon.getLeashHolder();
-            if (holder instanceof Player player) {
-                data.putUUID(HOLDER, player.getUUID());
-                data.remove(POST);
-            } else if (holder instanceof LeashFenceKnotEntity knot) {
-                data.putLong(POST, knot.getPos().asLong());
-                data.remove(HOLDER);
-            }
-            return;
-        }
-
-        Entity holder = null;
-        if (data.contains(POST)) {
-            BlockPos post = BlockPos.of(data.getLong(POST));
-            if (level.getBlockState(post).is(BlockTags.FENCES)) {
-                holder = LeashFenceKnotEntity.getOrCreateKnot(level, post);
-            }
-        } else if (data.hasUUID(HOLDER)) {
-            Player player = level.getPlayerByUUID(data.getUUID(HOLDER));
-            if (player != null && player.isAlive()) {
-                holder = player;
-            }
-        }
-
-        // The plain lead that fell off is either removed or swapped for a dragon leash.
-        for (ItemEntity item : level.getEntitiesOfClass(ItemEntity.class, dragon.getBoundingBox().inflate(4),
+        forget(dragon);
+        for (ItemEntity item : dragon.level().getEntitiesOfClass(ItemEntity.class,
+                dragon.getBoundingBox().inflate(4),
                 e -> e.getAge() <= 2 && e.getItem().is(Items.LEAD))) {
-            if (holder != null) {
-                item.discard();
-            } else {
-                item.setItem(new ItemStack(DragonTrough.LEASH.get()));
-            }
+            item.setItem(new ItemStack(DragonTrough.LEASH.get()));
             break;
         }
+    }
 
-        if (holder == null) {
-            forget(dragon);
-            return;
+    /** Stray fire, arrows and dragon attacks can't break a post that holds a leashed dragon. */
+    private static void onDamageCheck(EntityInvulnerabilityCheckEvent event) {
+        if (event.getEntity() instanceof LeashFenceKnotEntity knot && !knot.level().isClientSide
+                && !(event.getSource().getEntity() instanceof Player)
+                && !knot.level().getEntitiesOfClass(TamableAnimal.class, knot.getBoundingBox().inflate(32),
+                        d -> d.getLeashHolder() == knot && d.getPersistentData().getBoolean(LEASHED)).isEmpty()) {
+            event.setInvulnerable(true);
         }
-        dragon.setLeashedTo(holder, true);
     }
 
     /** Right-clicking the knot without leading a dragon means "untie". */
@@ -194,16 +184,27 @@ final class DragonLeash {
     private static void untie(LeashFenceKnotEntity knot) {
         for (TamableAnimal dragon : knot.level().getEntitiesOfClass(TamableAnimal.class,
                 knot.getBoundingBox().inflate(16), d -> d.getLeashHolder() == knot)) {
-            dragon.dropLeash(true, false);
             forget(dragon);
+            dragon.dropLeash(true, false);
             dragon.spawnAtLocation(DragonTrough.LEASH.get());
+        }
+    }
+
+    /** Silences the knot-breaking sound around dragons; other animals keep it. */
+    private static void onSound(PlayLevelSoundEvent.AtPosition event) {
+        if (event.getSound() == null || event.getSound().value() != SoundEvents.LEASH_KNOT_BREAK) {
+            return;
+        }
+        Level level = event.getLevel();
+        AABB near = new AABB(event.getPosition(), event.getPosition()).inflate(24);
+        if (!level.getEntitiesOfClass(TamableAnimal.class, near, DragonLeash::isDragon).isEmpty()) {
+            event.setCanceled(true);
         }
     }
 
     private static void forget(Entity dragon) {
         dragon.getPersistentData().remove(LEASHED);
-        dragon.getPersistentData().remove(HOLDER);
-        dragon.getPersistentData().remove(POST);
+        dragon.getPersistentData().remove(STUCK);
     }
 
     private static boolean isDragon(Entity entity) {

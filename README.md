@@ -24,7 +24,7 @@ Change the speed and range in
 ## Dragon Leash
 Craft: one lead and any one dragon scale, anywhere in the crafting grid.
 Right-click a wild dragon or your own tamed one to attach it, then right-click a fence to tie it up.
-A dragon that falls behind is pulled along, and a lead that comes off by itself is put back. Right-click the dragon while holding its lead to take it off.
+A dragon that falls behind is pulled along, and the lead only snaps if the dragon is stuck on a block more than 10 blocks away. Right-click the dragon while holding its lead to take it off.
 
 ## Dragon Treat
 Craft: any fish, wheat and sugar (makes 2).
