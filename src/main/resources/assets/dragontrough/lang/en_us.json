@@ -1,0 +1,7 @@
+{
+  "block.dragontrough.feeding_trough": "Dragon Feeding Trough",
+  "dragontrough.feed_up_to": "Feed up to: %s%%",
+  "dragontrough.start_bars": "Eat when %s bar(s) gone",
+  "item.dragontrough.dragon_leash": "Dragon Leash",
+  "item.dragontrough.dragon_treat": "Dragon Treat"
+}
