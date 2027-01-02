@@ -17,7 +17,10 @@ import net.neoforged.bus.api.EventPriority;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 import net.neoforged.neoforge.entity.PartEntity;
+import net.neoforged.neoforge.event.PlayLevelSoundEvent;
 import net.neoforged.neoforge.event.entity.EntityInvulnerabilityCheckEvent;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.tick.EntityTickEvent;
 
@@ -32,12 +35,16 @@ final class DragonLeash {
     private static final double SNAP_BEYOND = 10.0;
     private static final int SNAP_AFTER_TICKS = 20;
 
+    /** True only while playing the snap sound, so the muting below lets it through. */
+    private static boolean snapping;
+
     static void register() {
         NeoForge.EVENT_BUS.addListener(EventPriority.HIGH, DragonLeash::onUse);
         NeoForge.EVENT_BUS.addListener(DragonLeash::beforeTick);
         NeoForge.EVENT_BUS.addListener(DragonLeash::afterTick);
         NeoForge.EVENT_BUS.addListener(DragonLeash::onKnotUse);
         NeoForge.EVENT_BUS.addListener(DragonLeash::onKnotHit);
+        NeoForge.EVENT_BUS.addListener(DragonLeash::onSound);
         NeoForge.EVENT_BUS.addListener(DragonLeash::onDamageCheck);
     }
 
@@ -57,7 +64,6 @@ final class DragonLeash {
         if (!event.getLevel().isClientSide && ours && dragon.getLeashHolder() == player) {
             forget(dragon);
             dragon.dropLeash(true, false);
-            dragon.playSound(SoundEvents.LEASH_KNOT_BREAK, 1.0F, 1.0F);
             if (!player.getAbilities().instabuild) {
                 ItemStack back = new ItemStack(DragonTrough.LEASH.get());
                 if (!player.getInventory().add(back)) {
@@ -130,7 +136,9 @@ final class DragonLeash {
             forget(dragon);
             dragon.dropLeash(true, false);
             dragon.spawnAtLocation(DragonTrough.LEASH.get());
+            snapping = true;
             dragon.playSound(SoundEvents.LEASH_KNOT_BREAK, 1.0F, 1.0F);
+            snapping = false;
         }
     }
 
@@ -169,7 +177,6 @@ final class DragonLeash {
                 knot.getBoundingBox().inflate(16), d -> d.getLeashHolder() == player).isEmpty();
         if (!leading) {
             untie(knot);
-            knot.playSound(SoundEvents.LEASH_KNOT_BREAK, 1.0F, 1.0F);
         }
     }
 
@@ -186,6 +193,18 @@ final class DragonLeash {
             forget(dragon);
             dragon.dropLeash(true, false);
             dragon.spawnAtLocation(DragonTrough.LEASH.get());
+        }
+    }
+
+    /** Silences the knot-breaking sound around dragons; other animals keep it. */
+    private static void onSound(PlayLevelSoundEvent.AtPosition event) {
+        if (snapping || event.getSound() == null || event.getSound().value() != SoundEvents.LEASH_KNOT_BREAK) {
+            return;
+        }
+        Level level = event.getLevel();
+        AABB near = new AABB(event.getPosition(), event.getPosition()).inflate(24);
+        if (!level.getEntitiesOfClass(TamableAnimal.class, near, DragonLeash::isDragon).isEmpty()) {
+            event.setCanceled(true);
         }
     }
 
