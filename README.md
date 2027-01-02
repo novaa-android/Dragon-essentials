@@ -1,4 +1,4 @@
-# Dragon Feeding Trough
+# Dragon QoL
 Unofficial add-on for Book of Dragons (NeoForge, Minecraft 1.21.1). Not made or approved by its authors.
 Status: first version, not yet compiled or tested in game.
 

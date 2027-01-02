@@ -5,8 +5,8 @@ license="All Rights Reserved"
 [[mods]]
 modId="dragontrough"
 version="1.0.0"
-displayName="Dragon Feeding Trough (Unofficial add-on for Book of Dragons)"
-description="A trough that feeds your tamed dragons. Made by a fan; not made or approved by the Book of Dragons authors."
+displayName="Dragon QoL"
+description="Unofficial add-on for Book of Dragons: feeding trough, dragon leash and dragon treat. Made by a fan; not made or approved by the Book of Dragons authors."
 
 [[dependencies.dragontrough]]
     modId="neoforge"
