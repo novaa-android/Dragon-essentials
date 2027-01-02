@@ -35,9 +35,6 @@ final class DragonLeash {
     private static final double SNAP_BEYOND = 10.0;
     private static final int SNAP_AFTER_TICKS = 20;
 
-    /** True only while playing the snap sound, so the muting below lets it through. */
-    private static boolean snapping;
-
     static void register() {
         NeoForge.EVENT_BUS.addListener(EventPriority.HIGH, DragonLeash::onUse);
         NeoForge.EVENT_BUS.addListener(DragonLeash::beforeTick);
@@ -136,9 +133,6 @@ final class DragonLeash {
             forget(dragon);
             dragon.dropLeash(true, false);
             dragon.spawnAtLocation(DragonTrough.LEASH.get());
-            snapping = true;
-            dragon.playSound(SoundEvents.LEASH_KNOT_BREAK, 1.0F, 1.0F);
-            snapping = false;
         }
     }
 
@@ -198,7 +192,7 @@ final class DragonLeash {
 
     /** Silences the knot-breaking sound around dragons; other animals keep it. */
     private static void onSound(PlayLevelSoundEvent.AtPosition event) {
-        if (snapping || event.getSound() == null || event.getSound().value() != SoundEvents.LEASH_KNOT_BREAK) {
+        if (event.getSound() == null || event.getSound().value() != SoundEvents.LEASH_KNOT_BREAK) {
             return;
         }
         Level level = event.getLevel();
